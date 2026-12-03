@@ -25,3 +25,4 @@ git status
 git add <files>
 git commit -m "what I did"
 git push
+line one
