@@ -1,0 +1,1 @@
+a  branch  is the  place  were  we  make  chnages  in the  production  code  without  affecting the  main  functions  of the productin code
