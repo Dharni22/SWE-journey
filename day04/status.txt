@@ -1,1 +1,1 @@
-status:learning python
+status: on day04   of  the  plan 
