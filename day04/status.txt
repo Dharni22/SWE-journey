@@ -1,1 +1,1 @@
-status:learning python
+status: learning  python and  git
