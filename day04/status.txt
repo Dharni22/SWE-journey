@@ -1,1 +1,1 @@
-status: on day04   of  the  plan 
+status: on day 4 of the plan, learning Python and Git
