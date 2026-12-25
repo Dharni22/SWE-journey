@@ -175,3 +175,89 @@ view is rarely one request — usually dozens.
 | 404                          | wrong path      |
 | 500                          | server code     |
 | Page loads but looks broken  | CSS request     |
+
+
+
+
+## DNS caching and TTL
+
+Every DNS answer comes with a TTL — a number of seconds saying how long a
+cache may keep it before asking again.
+
+Caching exists because without it, every page load would walk the whole
+hierarchy (root → .com → authoritative). The root servers would collapse,
+and every page would wait three network round trips before connecting.
+
+### Why changes take hours
+
+DNS has no way to say "forget what I told you". There is no invalidation
+message. Caches only re-ask when their own timer runs out, so they keep
+serving the old answer, unaware anything changed.
+
+Worse, caches are stacked — browser, OS, ISP resolver — each with its own
+independent timer. So the real delay can be longer than one TTL.
+
+During that window, traffic splits: people whose cache expired get the new
+address, people whose cache is still valid get the old one.
+
+### What engineers do before a planned move
+
+1. Two days ahead, drop the TTL from 86400 (24h) to 300 (5 min)
+2. Wait a full old-TTL period so every cache picks up the short TTL
+3. Make the real change — caches now drop it within 5 minutes
+4. Afterwards, raise the TTL back up
+
+Skipping step 1 is why migrations get described as "propagation taking 48
+hours".
+
+Trade-off: low TTL = fast changes, more queries. High TTL = fast lookups,
+slow changes.
+
+### What I observed with dig
+
+Ran `dig github.com` repeatedly over 47 seconds:
+
+| Time     | TTL | Query time | IP               |
+|----------|-----|------------|------------------|
+| 03:12:17 | 41  | 1 ms       | 135.235.149.144  |
+| 03:12:43 | 16  | 1 ms       | 135.235.149.144  |
+| 03:12:58 | 1   | 1 ms       | 135.235.149.144  |
+| 03:13:04 | 60  | 42 ms      | 4.187.247.160    |
+
+- TTL counted down 41 → 16 → 1 with no network traffic. 1 ms means it came
+  from the local cache.
+- When it hit zero the resolver discarded it and asked properly: query time
+  jumped to 42 ms (a real round trip), TTL reset to 60 (GitHub's full value),
+  and the IP was different.
+- GitHub rotates addresses, which is why they run a 60-second TTL. With a
+  24-hour TTL that rotation would be impossible.
+
+I saw three different IPs for github.com across one week:
+20.207.73.82, 135.235.149.144, 4.187.247.160.
+
+### Reading dig output
+
+    github.com.    60    IN    A    4.187.247.160
+                   └┬┘  └┬┘  └┬┘   └─────┬──────┘
+                   TTL class type     address
+
+- **A** = IPv4 address record. **AAAA** = IPv6. **NS** = nameserver.
+- TTLs differ per record type, based on how often that thing moves:
+  A record = 60 seconds, NS records = ~155000 seconds (43 hours).
+- github.com lists 8 nameservers across TWO providers (NS1 and AWS Route 53),
+  spread over .net .com .org .co.uk. If one provider fails, the other answers.
+  Design for failure.
+- The ADDITIONAL section holds the nameservers' own IPs — "glue records".
+  Without them you could not look up the nameserver without DNS, which is
+  what you are trying to reach.
+- `Query time: 1 msec` = cache. `42 msec` = real network round trip.
+- `SERVER: 127.0.0.53` = my machine's own stub resolver, not a remote server.
+- `(UDP)` = DNS uses UDP, not TCP. No handshake — one question packet, one
+  answer packet. A three-way handshake per lookup would double the cost of
+  something that happens billions of times a second. Falls back to TCP only
+  when the answer is too big for one UDP packet.
+
+One quirk: in the cached responses, the NS records showed the same TTL as the
+A record (41, 16, 1) instead of their real 43 hours. That is my local resolver
+caching the whole response as one unit and counting it down together — an
+implementation choice of systemd-resolved, not how DNS itself works.
